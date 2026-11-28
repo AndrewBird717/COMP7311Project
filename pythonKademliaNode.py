@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 import json
 import random
+from kademlia.utils import digest
+
 
 
 #usage . MonontonicID ExperimentID Port BS_Node HeldKeys DesiredKeys
@@ -69,8 +71,8 @@ async def Get_KVs(node, desired_KV_dict):
     result_KV = {}
     times = {}
     i = 0
-    while (i < len(desired_KV) and keepRunning) or keepRunning:
-        temp_value = node.storage.get(key)
+    while (i < len(desired_KV) and keepRunning):
+        temp_value = node.storage.get(desired_KV[i])
         if temp_value is not None:
             log_time(999999)
             desired_KV.pop(i)
