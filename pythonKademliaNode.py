@@ -70,7 +70,7 @@ async def Get_KVs(node, desired_KV_dict):
     times = {}
     i = 0
     while (i < len(desired_KV) and keepRunning) or keepRunning:
-        temp_value = node.storage.get(hashlib.digest(key))
+        temp_value = node.storage.get(key)
         if temp_value is not None:
             log_time(999999)
             desired_KV.pop(i)
