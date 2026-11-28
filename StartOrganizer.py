@@ -54,13 +54,18 @@ def GetHeldDict():
         
 
 def GetDesiredDict(HeldDict):
-    res = {}
-    for i in range(DesiredKeysPerNode):
-        temp = random.randint(1, KeyRange)
-        while temp in res or temp in HeldDict or temp not in AllHeldKeys:
-            temp = random.randint(1, KeyRange)
-        res[temp] = None
-    return res
+    eligible = list(AllHeldKeys - set(HeldDict))
+
+    if len(eligible) < DesiredKeysPerNode:
+        raise ValueError(
+            f"Requested {DesiredKeysPerNode} keys, "
+            f"but only {len(eligible)} are available"
+        )
+
+    return {
+        key: None
+        for key in random.sample(eligible, DesiredKeysPerNode)
+    }
 
 
 
