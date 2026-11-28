@@ -70,7 +70,7 @@ def CreateNetwork(router_count, host_count, extra_links=0, seed=None):
     for a, b in sorted(edges):
         subnet = next(subnets)
         ip_a, ip_b = [str(ip) for ip in subnet.hosts()]
-        delay = rng.uniform(2, 20)
+        delay = rng.uniform(10, 80)
 
         link = net.addLink(
             routers[a],
@@ -99,7 +99,7 @@ def CreateNetwork(router_count, host_count, extra_links=0, seed=None):
         ip = str(subnet.network_address + counts[r] + 1)
 
         h = net.addHost(f"h{i+1}", ip=f"{ip}/16")
-        link = net.addLink(h, switches[r], delay="0.5ms")
+        link = net.addLink(h, switches[r], delay="1.5ms")
 
         hosts.append(h)
         host_links.append((h, r, link, ip))
