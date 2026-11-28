@@ -22,6 +22,7 @@ UpPercentage = 100#int(sys.argv[8])#100
 
 AllHeldKeys = set()
 
+
 #GENERATE ALL HELD KEYS FIRST AND THEN RANDOMLY PICK DESIRED FROM THE HELD LIST
 
 
@@ -54,18 +55,22 @@ def GetHeldDict():
         
 
 def GetDesiredDict(HeldDict):
-    eligible = list(AllHeldKeys - set(HeldDict))
+    res = {}
+    if len(AllHeldKeys) < DesiredKeysPerNode:
+        for key in AllHeldKeys:
+            if key not in HeldDict:
+                res[key] = None
+        while len(res) < DesiredKeysPerNode:
+            temp = random.randint(1, KeyRange)
+            if temp not in res and temp not in HeldDict:
+                res[temp] = None
+    else:
+        temp = list(AllHeldKeys)
+        temp2 = random.sample(temp, DesiredKeysPerNode)
+        for key in temp2:
+            res[key] = temp2
+    return res
 
-    if len(eligible) < DesiredKeysPerNode:
-        raise ValueError(
-            f"Requested {DesiredKeysPerNode} keys, "
-            f"but only {len(eligible)} are available"
-        )
-
-    return {
-        key: None
-        for key in random.sample(eligible, DesiredKeysPerNode)
-    }
 
 
 
