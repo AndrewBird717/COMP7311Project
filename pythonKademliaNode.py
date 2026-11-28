@@ -22,7 +22,7 @@ Alpha = int(sys.argv[8])
 BucketSize = int(sys.argv[9])
 UpPercentage = int(sys.argv[10])
 
-timeout = 5.0
+timeout = 5000.0
 
 def keepRunning():
     return True
@@ -71,7 +71,7 @@ async def Get_KVs(node, desired_KV_dict):
     result_KV = {}
     times = {}
     i = 0
-    while (i < len(desired_KV) and keepRunning):
+    while (i < len(desired_KV) and keepRunning()):
         temp_value = node.storage.get(desired_KV[i])
         if temp_value is not None:
             log_time(999999)
@@ -82,7 +82,7 @@ async def Get_KVs(node, desired_KV_dict):
             if len(desired_KV) <= 0:
                 continue
             i = i %  len(desired_KV)
-        temp = await node.get(digest(desired_KV[i]))
+        temp = await node.get(desired_KV[i])
         end = time.time_ns()
         if temp != None:
             result_KV[desired_KV[i]] = temp
