@@ -118,7 +118,7 @@ if __name__ == "__main__":
     #print(Get_HeldKeys_JSON())
     #input("stop")
 
-    net, hosts = net, hosts = CreateNetwork(
+    net, hosts = CreateNetwork(
     router_count=host_count * 2,
     host_count=host_count,
     extra_links=5,
