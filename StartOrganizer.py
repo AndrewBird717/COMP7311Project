@@ -100,12 +100,12 @@ if __name__ == "__main__":
                     processes[i] = host.popen(f"{PYTHON} pythonKademliaBootstrapNode.py {i} {ExperimentID} 8000")
                     time.sleep(1)
                     continue
-                BS_IP = net.hosts[i-1].IP()
+                BS_IP = hosts[i-1].IP()
                 processes[i] = host.popen(f"{PYTHON} pythonKademliaBootstrapNode.py {i} {ExperimentID} 8000 {BS_IP} 8000")
                 time.sleep(2)
             else:
                 Held, Desired = GetKeysJSON()
-                BS_IP = net.hosts[random.randint(0, BS_count-1)].IP()
+                BS_IP = hosts[random.randint(0, BS_count-1)].IP()
                 processes[i] = host.popen([
                     PYTHON, "pythonKademliaNode.py", str(i), str(ExperimentID),
                     "8000", BS_IP, "8000",
