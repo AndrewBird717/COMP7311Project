@@ -82,7 +82,7 @@ async def Get_KVs(node, desired_KV_dict):
             if len(desired_KV) <= 0:
                 continue
             i = i %  len(desired_KV)
-        temp = await node.get(desired_KV[i])
+        temp = await node.get(digest(desired_KV[i]))
         end = time.time_ns()
         if temp != None:
             result_KV[desired_KV[i]] = temp

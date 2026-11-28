@@ -124,6 +124,7 @@ if __name__ == "__main__":
     extra_links=5,
     seed=42
     )
+    print(hosts[0].cmd(f"ping -c 5 -W 3 {hosts[1].IP()}"))
 
 
     if not VerifyReachability(hosts):
