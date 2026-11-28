@@ -8,6 +8,9 @@ from pathlib import Path
 from mininet.net import Mininet
 from mininet.node import OVSSwitch
 from NetworkTopology import CreateNetwork
+import subprocess
+
+
 
 PYTHON = ".venv/bin/python"
 
@@ -81,6 +84,34 @@ def GetKeysJSON():
     DesiredJSON = json.dumps(DesiredDict)
     return HeldJSON, DesiredJSON
 
+def VerifyReachability(hosts, timeout=2):
+    failures = []
+    tested = 0
+
+    for i, source in enumerate(hosts):
+        for destination in hosts[i+1:]:
+            result = source.cmd(
+                f"ping -c 1 -W {timeout} {destination.IP()}"
+            )
+
+            tested += 1
+
+            if "1 received" not in result and "1 packets received" not in result:
+                failures.append((source.name, destination.name))
+
+    print(f"Tested {tested} host pairs")
+
+    if failures:
+        print(f"Failed connections: {len(failures)}")
+
+        for a, b in failures[:20]:
+            print(f"  {a} -> {b}")
+
+        return False
+
+    print("All tested host pairs are reachable!")
+    return True
+
 
 if __name__ == "__main__":
     #print(Get_DesiredKeys_JSON())
@@ -94,7 +125,18 @@ if __name__ == "__main__":
     seed=42
     )
 
-    print("Created hosts:", [h.name for h in net.hosts])
+    net, hosts = CreateNetwork(
+    router_count=10,
+    host_count=40,
+    extra_links=5,
+    seed=42
+)
+
+    if not VerifyReachability(hosts):
+        net.stop()
+        raise RuntimeError("Network connectivity verification failed")
+
+    print("Created hosts:", [h.name for h in hosts])
 
     for host in net.hosts:
         print(host.name, host.IP())
