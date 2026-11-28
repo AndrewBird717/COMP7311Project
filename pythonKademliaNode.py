@@ -74,7 +74,7 @@ async def Get_KVs(node, desired_KV_dict):
     while (i < len(desired_KV) and keepRunning()):
         temp_value = node.storage.get(desired_KV[i])
         if temp_value is not None:
-            log_time(999999)
+            log_time(99999999)
             desired_KV.pop(i)
             continue
         start = time.time_ns()
