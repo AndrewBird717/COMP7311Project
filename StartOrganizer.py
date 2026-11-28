@@ -125,12 +125,6 @@ if __name__ == "__main__":
     seed=42
     )
 
-    net, hosts = CreateNetwork(
-    router_count=10,
-    host_count=40,
-    extra_links=5,
-    seed=42
-)
 
     if not VerifyReachability(hosts):
         net.stop()
