@@ -57,3 +57,30 @@ average gap across all comparable lookups and the average across suboptimal
 selections.
 
 Run the focused checks with `.venv/bin/python -B -m unittest discover -s tests`.
+
+## Get lookup statistics
+
+```bash
+.venv/bin/python LookupMetrics.py ExperimentLogs/<id>/lookup-analysis.jsonl
+```
+
+The report shows lookup counts, optimal-provider rate, and latency
+distributions for selected provider RTT, best provider RTT, and extra RTT.
+It includes min, mean, median (p50), p25, p75, p90, p95, p99, and max in
+milliseconds. Each distribution counts remote attempts with that measurement
+available. Add `--json` to save or process the metrics programmatically.
+
+## Run a batch of experiments
+
+Edit [experiment-cases.csv](experiment-cases.csv) and put one case on each
+row. The columns match the organizer arguments. Leave `seed` or
+`phase_timeout` blank to use the organizer defaults.
+
+```bash
+.venv/bin/python RunExperiments.py experiment-cases.csv --dry-run
+sudo .venv/bin/python RunExperiments.py experiment-cases.csv
+```
+
+Cases run sequentially, and each organizer prints its own output directory.
+The runner continues after a failed case and exits with status 1 if any case
+failed. Press Ctrl+C to stop the batch.
