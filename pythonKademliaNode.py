@@ -20,7 +20,7 @@ HeldKeys = json.loads(sys.argv[6])
 DesiredKeys = json.loads(sys.argv[7])
 Alpha = int(sys.argv[8])
 BucketSize = int(sys.argv[9])
-UpPercentage = int(sys.argv[10])
+LogFolderName = int(sys.argv[10])
 
 timeout = 5000.0
 
@@ -47,7 +47,7 @@ def log_times(times):
         file.flush()
 
 def log_time(time):
-    logdir = Path("ExperimentLogs") / "LookupTimes" / str(ExperimentID)
+    logdir = Path("ExperimentLogs") / "LookupTimes" / str(LogFolderName) / str(ExperimentID)
     logdir.mkdir(parents=True, exist_ok=True)
     filepath = logdir / f"Node_{MonotonicID}_Lookups.txt"
     filepath.touch(exist_ok=True)

@@ -21,6 +21,7 @@ BucketSize = int(sys.argv[4])#12
 HeldKeysPerNode = int(sys.argv[5])#12
 DesiredKeysPerNode = int(sys.argv[6])#100
 KeyRange = int(sys.argv[7])#250
+LogFolderName = sys.argv[8]
 UpPercentage = 100#int(sys.argv[8])#100
 
 AllHeldKeys = set()
@@ -156,7 +157,7 @@ if __name__ == "__main__":
                 processes[i] = host.popen([
                     PYTHON, "pythonKademliaNode.py", str(i), str(ExperimentID),
                     "8000", BS_IP, "8000",
-                    Held, Desired, str(Alpha), str(BucketSize), str(UpPercentage)], stderr=None)        
+                    Held, Desired, str(Alpha), str(BucketSize), str(LogFolderName)], stderr=None)        
                 time.sleep(3)
             print(f"Node {i} made")
 
