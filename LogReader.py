@@ -39,7 +39,7 @@ def CombineExperiments():
 
 def main():
     print("LOG READER RUNNING...")
-    data_arr = GetLookupTimes()
+    data_arr = CombineExperiments()
     GetMetricsFromDataArr(data_arr)
 
 
