@@ -20,7 +20,7 @@ HeldKeys = json.loads(sys.argv[6])
 DesiredKeys = json.loads(sys.argv[7])
 Alpha = int(sys.argv[8])
 BucketSize = int(sys.argv[9])
-LogFolderName = int(sys.argv[10])
+LogFolderName = sys.argv[10]
 
 timeout = 5000.0
 
