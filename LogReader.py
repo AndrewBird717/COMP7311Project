@@ -2,9 +2,12 @@ import sys
 from pathlib import Path
 import numpy as np
 
+LogTypeFolder = sys.argv[1]
+ExperimentIDFolder = sys.argv[2]
+
 def GetLookupTimes():
     res = []
-    dir = Path(f"ExperimentLogs") / "LookupTimes" / str(sys.argv[1])
+    dir = Path(f"ExperimentLogs") / str(LogTypeFolder) / str(ExperimentIDFolder)
     for filepath in dir.iterdir():
         if filepath.is_file():
             data = filepath.read_text(encoding="utf-8")
