@@ -5,9 +5,8 @@ import numpy as np
 LogTypeFolder = sys.argv[1]
 ExperimentNameFolder = sys.argv[2]
 
-def GetLookupTimes():
+def GetLookupTimes(dir):
     res = []
-    dir = Path(f"ExperimentLogs") / str(LogTypeFolder) / str(ExperimentIDFolder)
     for filepath in dir.iterdir():
         if filepath.is_file():
             data = filepath.read_text(encoding="utf-8")
@@ -27,6 +26,14 @@ def GetMetricsFromDataArr(data_arr):
         print(f"{percentile}th Percentile: {np.percentile(data_arr, percentile)}", "ms")
     print("Max: ", max(data_arr), "ms")
 
+def CombineExperiments():
+    dir = "ExperimentLogs" / LogTypeFolder / ExperimentNameFolder
+    if LogTypeFolder == "LookupTimes":
+        res = []
+        for filepath in dir.iterdir():
+            if filepath.is_dir():
+                res += GetLookupTimes(filepath)
+        return res
 
 
 
