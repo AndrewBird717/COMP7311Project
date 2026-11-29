@@ -27,7 +27,7 @@ def GetMetricsFromDataArr(data_arr):
     print("Max: ", max(data_arr), "ms")
 
 def CombineExperiments():
-    dir = "ExperimentLogs" / LogTypeFolder / ExperimentNameFolder
+    dir = Path("ExperimentLogs/LogTypeFolder/ExperimentNameFolder")
     if LogTypeFolder == "LookupTimes":
         res = []
         for filepath in dir.iterdir():
