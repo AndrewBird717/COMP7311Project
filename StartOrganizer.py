@@ -1,184 +1,196 @@
+import argparse
+import hashlib
 import json
+import math
+import random
 import subprocess
 import sys
-import random
-import hashlib
 import time
+import uuid
 from pathlib import Path
-from mininet.net import Mininet
-from mininet.node import OVSSwitch
+
+from ExperimentAnalysis import analyze
 from NetworkTopology import CreateNetwork
-import subprocess
 
 
-
-PYTHON = ".venv/bin/python"
-
-host_count = int(sys.argv[1])#40
-BS_count = int(sys.argv[2])#1
-Alpha = int(sys.argv[3])#3
-BucketSize = int(sys.argv[4])#12
-HeldKeysPerNode = int(sys.argv[5])#12
-DesiredKeysPerNode = int(sys.argv[6])#100
-KeyRange = int(sys.argv[7])#250
-LogFolderName = sys.argv[8]
-UpPercentage = 100#int(sys.argv[8])#100
-
-AllHeldKeys = set()
+RPC_PORT = 8000
+SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 
 
-#GENERATE ALL HELD KEYS FIRST AND THEN RANDOMLY PICK DESIRED FROM THE HELD LIST
-
-
-# Add as many hosts as you want
-def Get_HeldKeys_JSON():#Deprec
-    res = {}
-    for i in range(HeldKeysPerNode):
-        temp = random.randint(1, KeyRange)
-        res[temp] = hashlib.sha1(str(temp).encode()).hexdigest()
-    json_d = json.dumps(res)
-    return json_d
-
-def Get_DesiredKeys_JSON():#Deprec
-    res = {}
-    for i in range(HeldKeysPerNode):
-        temp = random.randint(1, KeyRange)
-        res[temp] = None
-    json_d = json.dumps(res)
-    return json_d
-
-def GetHeldDict():
-    res = {}
-    for i in range(HeldKeysPerNode):
-        temp = random.randint(1, KeyRange)
-        while temp in res:
-            temp = random.randint(1, KeyRange)
-        AllHeldKeys.add(temp)
-        res[temp] = hashlib.sha1(str(temp).encode()).hexdigest()
-    return res
-        
-
-def GetDesiredDict(HeldDict):
-    res = {}
-    if len(AllHeldKeys) < DesiredKeysPerNode:
-        for key in AllHeldKeys:
-            if key not in HeldDict:
-                res[key] = None
-        while len(res) < DesiredKeysPerNode:
-            temp = random.randint(1, KeyRange)
-            if temp not in res and temp not in HeldDict:
-                res[temp] = None
-    else:
-        temp = list(AllHeldKeys)
-        temp2 = random.sample(temp, DesiredKeysPerNode)
-        for key in temp2:
-            res[key] = temp2
-    return res
-
-
-
-
-def GetKeysJSON():
-    HeldDict = GetHeldDict()
-    DesiredDict = GetDesiredDict(HeldDict)
-    HeldJSON = json.dumps(HeldDict)
-    DesiredJSON = json.dumps(DesiredDict)
-    return HeldJSON, DesiredJSON
-
-def VerifyReachability(hosts, timeout=2):
-    failures = []
-    tested = 0
-
-    for i, source in enumerate(hosts):
-        for destination in hosts[i+1:]:
-            result = source.cmd(
-                f"ping -c 1 -W {timeout} {destination.IP()}"
+def make_workload(peer_count, held_count, desired_count, key_range, rng):
+    held = [rng.sample(range(1, key_range + 1), held_count) for _ in range(peer_count)]
+    published = set().union(*held)
+    workload = []
+    for index, keys in enumerate(held, start=1):
+        candidates = sorted(published.difference(keys))
+        if len(candidates) < desired_count:
+            raise ValueError(
+                f"Peer {index} has only {len(candidates)} distinct keys published by other "
+                f"peers outside its own held set, but {desired_count} were requested. "
+                "Adjust the key counts, key range, peer count, or seed."
             )
+        desired = rng.sample(candidates, desired_count)
+        workload.append((
+            {str(key): hashlib.sha1(str(key).encode()).hexdigest() for key in keys},
+            desired,
+        ))
+    return workload
 
-            tested += 1
 
-            if "1 received" not in result and "1 packets received" not in result:
-                failures.append((source.name, destination.name))
-
-    print(f"Tested {tested} host pairs")
-
+def verify_reachability(hosts):
+    failures = []
+    for index, source in enumerate(hosts):
+        for destination in hosts[index + 1:]:
+            output = source.cmd(f"ping -c 1 -W 2 {destination.IP()}")
+            if "1 received" not in output and "1 packets received" not in output:
+                failures.append(f"{source.name} -> {destination.name}")
     if failures:
-        print(f"Failed connections: {len(failures)}")
+        raise RuntimeError("Host reachability failed: " + ", ".join(failures[:20]))
+    print(f"Verified reachability for {math.comb(len(hosts), 2)} host pairs")
 
-        for a, b in failures[:20]:
-            print(f"  {a} -> {b}")
 
-        return False
+def check_nodes(processes):
+    for name, process in processes.items():
+        status = process.poll()
+        if status is not None:
+            raise RuntimeError(f"{name} exited unexpectedly with status {status}")
 
-    print("All tested host pairs are reachable!")
-    return True
+
+def wait_for_nodes(files, processes, timeout, phase):
+    deadline = time.monotonic() + timeout
+    remaining = set(files)
+    while remaining:
+        check_nodes(processes)
+        remaining = {path for path in remaining if not path.exists()}
+        if not remaining:
+            break
+        if time.monotonic() >= deadline:
+            missing = ", ".join(sorted(path.name for path in remaining))
+            raise TimeoutError(f"Timed out waiting for {phase}: {missing}")
+        time.sleep(0.1)
+    check_nodes(processes)
+
+
+def stop_nodes(processes):
+    for process in processes.values():
+        if process.poll() is None:
+            process.terminate()
+    for process in processes.values():
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def run_experiment(args, workload, rng):
+    experiment_id = uuid.uuid4().hex
+    directory = Path("ExperimentLogs") / experiment_id
+    control = directory / "control"
+    control.mkdir(parents=True)
+    (directory / "experiment.json").write_text(
+        json.dumps(vars(args), indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"Experiment logs: {directory}", flush=True)
+
+    processes = {}
+    net = None
+    try:
+        router_count = 2 * args.host_count
+        net, hosts = CreateNetwork(
+            router_count=router_count,
+            host_count=args.host_count,
+            extra_links=min(5, math.comb(router_count, 2) - router_count),
+            seed=args.seed,
+            topology_file=directory / "topology.json",
+        )
+        verify_reachability(hosts)
+        python = sys.executable
+
+        bootstrap_hosts = hosts[:args.bootstrap_count]
+        for index, host in enumerate(bootstrap_hosts):
+            ready = control / f"ready-{host.name}"
+            command = [
+                python, str(SCRIPT_DIRECTORY / "pythonKademliaBootstrapNode.py"),
+                host.name, experiment_id, str(RPC_PORT),
+            ]
+            if index:
+                command.extend([bootstrap_hosts[index - 1].IP(), str(RPC_PORT)])
+            command.extend(["--ip", host.IP(), "--ready-file", str(ready)])
+            processes[host.name] = host.popen(command, stdout=None, stderr=None)
+            wait_for_nodes([ready], processes, args.phase_timeout, "bootstrap readiness")
+
+        lookup_gate = control / "start-lookups"
+        ready_files = []
+        done_files = []
+        for host, (held, desired) in zip(hosts[args.bootstrap_count:], workload, strict=True):
+            ready = control / f"ready-{host.name}"
+            done = control / f"done-{host.name}"
+            bootstrap = rng.choice(bootstrap_hosts)
+            command = [
+                python, str(SCRIPT_DIRECTORY / "pythonKademliaNode.py"), host.name, experiment_id,
+                host.IP(), str(RPC_PORT), bootstrap.IP(), str(RPC_PORT),
+                json.dumps(held), json.dumps(desired), str(args.alpha),
+                str(args.bucket_size), args.label, "--ready-file", str(ready),
+                "--lookup-gate", str(lookup_gate), "--done-file", str(done),
+            ]
+            processes[host.name] = host.popen(command, stdout=None, stderr=None)
+            ready_files.append(ready)
+            done_files.append(done)
+
+        wait_for_nodes(ready_files, processes, args.phase_timeout, "key publishing")
+        lookup_gate.touch()
+        wait_for_nodes(done_files, processes, args.phase_timeout, "lookups")
+        print("All peers finished their lookup attempts.")
+    except KeyboardInterrupt:
+        print("\nStopping experiment and analyzing recorded events.")
+    finally:
+        try:
+            stop_nodes(processes)
+        finally:
+            if net is not None:
+                net.stop()
+
+    if list((directory / "events").glob("node_*.jsonl")):
+        print(json.dumps(analyze(directory), indent=2))
+        print(f"Analysis written to {directory}")
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Run and analyze a Mininet Kademlia experiment")
+    parser.add_argument("host_count", type=int)
+    parser.add_argument("bootstrap_count", type=int)
+    parser.add_argument("alpha", type=int)
+    parser.add_argument("bucket_size", type=int)
+    parser.add_argument("held_keys", type=int)
+    parser.add_argument("desired_keys", type=int)
+    parser.add_argument("key_range", type=int)
+    parser.add_argument("label")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--phase-timeout", type=float, default=300, help="Seconds per phase")
+    args = parser.parse_args()
+    if not 2 <= args.host_count <= 127:
+        parser.error("host_count must be between 2 and 127")
+    if not 1 <= args.bootstrap_count < args.host_count:
+        parser.error("bootstrap_count must be positive and leave at least one regular peer")
+    if args.alpha < 1 or args.bucket_size < 1:
+        parser.error("alpha and bucket_size must be positive")
+    if not 0 <= args.held_keys <= args.key_range or args.key_range < 1:
+        parser.error("held_keys must be between zero and a positive key_range")
+    if not 0 <= args.desired_keys <= args.key_range - args.held_keys:
+        parser.error("desired_keys must fit within the key range after excluding held keys")
+    if not math.isfinite(args.phase_timeout) or args.phase_timeout <= 0:
+        parser.error("phase-timeout must be finite and positive")
+    rng = random.Random(args.seed)
+    try:
+        workload = make_workload(
+            args.host_count - args.bootstrap_count,
+            args.held_keys, args.desired_keys, args.key_range, rng,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args, workload, rng
 
 
 if __name__ == "__main__":
-    #print(Get_DesiredKeys_JSON())
-    #print(Get_HeldKeys_JSON())
-    #input("stop")
-
-    net, hosts = CreateNetwork(
-    router_count=host_count * 2,
-    host_count=host_count,
-    extra_links=5,
-    seed=42
-    )
-    print(hosts[0].cmd(f"ping -c 5 -W 3 {hosts[1].IP()}"))
-
-
-    if not VerifyReachability(hosts):
-        net.stop()
-        raise RuntimeError("Network connectivity verification failed")
-
-    print("Created hosts:", [h.name for h in hosts])
-
-    for host in net.hosts:
-        print(host.name, host.IP())
-    try:
-
-        processes = {}
-
-        ExperimentID = time.time()
-
-        for i, host in enumerate(hosts):
-            if i < BS_count:
-                if i == 0:
-                    processes[i] = host.popen(f"{PYTHON} pythonKademliaBootstrapNode.py {i} {ExperimentID} 8000")
-                    time.sleep(1)
-                    continue
-                BS_IP = hosts[i-1].IP()
-                processes[i] = host.popen(f"{PYTHON} pythonKademliaBootstrapNode.py {i} {ExperimentID} 8000 {BS_IP} 8000")
-                time.sleep(2)
-            else:
-                Held, Desired = GetKeysJSON()
-                BS_IP = hosts[random.randint(0, BS_count-1)].IP()
-                processes[i] = host.popen([
-                    PYTHON, "pythonKademliaNode.py", str(i), str(ExperimentID),
-                    host.IP(), "8000", BS_IP, "8000",
-                    Held, Desired, str(Alpha), str(BucketSize), str(LogFolderName)], stderr=None)        
-                time.sleep(3)
-            print(f"Node {i} made")
-
-        for i, process in processes.items():
-            print(
-                f"Node {i}: PID={process.pid}, "
-                f"Exit code={process.poll()}"
-            )
-        input("Hit enter to end (All nodes have been created)...")
-    except KeyboardInterrupt:
-        print("\nStopping experiment...", flush=True)
-    finally:
-        for process in processes.values():
-            if process.poll() is None:
-                process.terminate()
-
-        for process in processes.values():
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-
-    net.stop()
+    run_experiment(*parse_args())

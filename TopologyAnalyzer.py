@@ -1,51 +1,38 @@
 import json
+
 import networkx as nx
 
 
 class TopologyAnalyzer:
     def __init__(self, topology_file):
-        with open(topology_file) as f:
-            self.topology = json.load(f)
+        with open(topology_file, encoding="utf-8") as source:
+            topology = json.load(source)
 
         self.graph = nx.Graph()
+        for link in topology["links"]:
+            self.graph.add_edge(link["source"], link["target"], delay_ms=link["delay_ms"])
 
-        for link in self.topology["links"]:
-            self.graph.add_edge(
-                link["source"],
-                link["target"],
-                delay_ms=link["delay_ms"]
-            )
+        self.ip_to_host = {info["ip"]: name for name, info in topology["hosts"].items()}
+        self.routes = {}
 
-        self.ip_to_host = {
-            info["ip"]: name
-            for name, info in self.topology["hosts"].items()
-        }
+    def route(self, source_ip, destination_ip):
+        source = self.ip_to_host.get(source_ip)
+        destination = self.ip_to_host.get(destination_ip)
+        if source is None or destination is None:
+            return None
+        if source not in self.routes:
+            self.routes[source] = nx.single_source_dijkstra(self.graph, source, weight="delay_ms")
+        distances, paths = self.routes[source]
+        if destination not in distances:
+            return None
+        return round(distances[destination], 6), paths[destination]
 
     def path(self, source_ip, destination_ip):
-        source = self.ip_to_host[source_ip]
-        dest = self.ip_to_host[destination_ip]
-
-        return nx.shortest_path(
-            self.graph,
-            source,
-            dest,
-            weight="delay_ms"
-        )
+        return self.route(source_ip, destination_ip)[1]
 
     def latency(self, source_ip, destination_ip):
-        source = self.ip_to_host[source_ip]
-        dest = self.ip_to_host[destination_ip]
-
-        return nx.shortest_path_length(
-            self.graph,
-            source,
-            dest,
-            weight="delay_ms"
-        )
+        return self.route(source_ip, destination_ip)[0]
 
     def rpc_delay(self, source_ip, destination_ip):
-        # Request path + response path
-        return (
-            self.latency(source_ip, destination_ip)
-            + self.latency(destination_ip, source_ip)
-        )
+        route = self.route(source_ip, destination_ip)
+        return round(2 * route[0], 6) if route else None

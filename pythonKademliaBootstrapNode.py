@@ -1,35 +1,30 @@
-from kademlia.network import Server
+import argparse
 import asyncio
-import sys
 from pathlib import Path
 
-
-#usage . MonontonicID ExperimentID Port BS_Node
-MonotonicID = sys.argv[1]
-ExperimentID = sys.argv[2]
-Port = sys.argv[3]
+from KademliaLogger import run_node
 
 
-async def Start_Peer_Node():
-    node = Server()
-    await node.listen(int(Port))
+async def run_bootstrap(node, args):
+    if args.bootstrap_ip:
+        if not await node.bootstrap([(args.bootstrap_ip, args.bootstrap_port)]):
+            raise RuntimeError(f"Could not bootstrap node {args.node_id}")
+    print(f"Bootstrap node {args.node_id} started on port {args.port}", flush=True)
+    if args.ready_file:
+        args.ready_file.touch()
+    await asyncio.Future()
 
-    if len(sys.argv) > 4:
-        BS_IP = sys.argv[4]
-        BS_Port = sys.argv[5]
-        await node.bootstrap([(BS_IP, int(BS_Port))])
-
-    return node
-
-async def main():
-    node = await Start_Peer_Node()
-    print(f"Bootstrap node {MonotonicID} started on port {Port}")
-    while True:
-        await asyncio.sleep(1)
 
 if __name__ == "__main__":
-    print("ALIVE")
-    asyncio.run(main())
-
-
-
+    parser = argparse.ArgumentParser(description="Start a Kademlia bootstrap node")
+    parser.add_argument("node_id")
+    parser.add_argument("experiment_id")
+    parser.add_argument("port", type=int)
+    parser.add_argument("bootstrap_ip", nargs="?")
+    parser.add_argument("bootstrap_port", nargs="?", type=int)
+    parser.add_argument("--ip", default="0.0.0.0")
+    parser.add_argument("--ready-file", type=Path)
+    args = parser.parse_args()
+    if (args.bootstrap_ip is None) != (args.bootstrap_port is None):
+        parser.error("bootstrap_ip and bootstrap_port must be supplied together")
+    run_node(args, run_bootstrap)
