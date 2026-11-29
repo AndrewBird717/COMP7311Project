@@ -156,7 +156,7 @@ if __name__ == "__main__":
                 BS_IP = hosts[random.randint(0, BS_count-1)].IP()
                 processes[i] = host.popen([
                     PYTHON, "pythonKademliaNode.py", str(i), str(ExperimentID),
-                    "8000", BS_IP, "8000",
+                    host.IP(), "8000", BS_IP, "8000",
                     Held, Desired, str(Alpha), str(BucketSize), str(LogFolderName)], stderr=None)        
                 time.sleep(3)
             print(f"Node {i} made")

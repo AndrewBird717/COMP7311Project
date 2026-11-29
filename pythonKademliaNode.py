@@ -7,20 +7,23 @@ from pathlib import Path
 import json
 import random
 from kademlia.utils import digest
+from KademliaLogger import LoggingServer, EventLogger
+
 
 
 
 #usage . MonontonicID ExperimentID Port BS_Node HeldKeys DesiredKeys
 MonotonicID = sys.argv[1]
 ExperimentID = sys.argv[2]
-Port = sys.argv[3]
-BS_IP = sys.argv[4]
-BS_Port = sys.argv[5]
-HeldKeys = json.loads(sys.argv[6])
-DesiredKeys = json.loads(sys.argv[7])
-Alpha = int(sys.argv[8])
-BucketSize = int(sys.argv[9])
-LogFolderName = sys.argv[10]
+MY_IP = sys.argv[3]
+Port = sys.argv[4]
+BS_IP = sys.argv[5]
+BS_Port = sys.argv[6]
+HeldKeys = json.loads(sys.argv[7])
+DesiredKeys = json.loads(sys.argv[8])
+Alpha = int(sys.argv[9])
+BucketSize = int(sys.argv[10])
+LogFolderName = sys.argv[11]
 
 timeout = 5000.0
 
@@ -29,7 +32,18 @@ def keepRunning():
 
 async def Start_Peer_Node():
 
-    node = Server(alpha=Alpha, ksize=BucketSize)
+    logger = EventLogger(
+        ExperimentID,
+        MonotonicID,
+        MY_IP
+    )
+
+    node = LoggingServer(
+        logger,
+        alpha=Alpha,
+        ksize=BucketSize
+    )
+
     await node.listen(int(Port))
 
     await node.bootstrap([(BS_IP, int(BS_Port))])
