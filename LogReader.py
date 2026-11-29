@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 
 LogTypeFolder = sys.argv[1]
-ExperimentIDFolder = sys.argv[2]
+ExperimentNameFolder = sys.argv[2]
 
 def GetLookupTimes():
     res = []
