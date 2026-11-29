@@ -10,13 +10,40 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from kademlia.node import Node
+from kademlia.routing import KBucket
 from kademlia.utils import digest
 
 from ExperimentAnalysis import analyze, read_events
-from KademliaLogger import EventLogger, LoggingServer, LoggingValueCrawl, value_hash
+from KademliaLogger import (
+    EventLogger, ExperimentRoutingTable, LoggingServer, LoggingValueCrawl, value_hash,
+)
 from NetworkTopology import _configure_network
-from StartOrganizer import make_workload
+from StartOrganizer import make_workload, verify_reachability
 from TopologyAnalyzer import TopologyAnalyzer
+
+
+class RoutingTests(unittest.TestCase):
+    def test_search_continues_left_across_empty_buckets(self):
+        for k in (1, 2):
+            with self.subTest(k=k):
+                contact = Node((5).to_bytes(20, "big"), "127.0.0.1", 8000)
+                target = Node((25).to_bytes(20, "big"))
+                table = ExperimentRoutingTable(None, k, target)
+                table.buckets = [KBucket(0, 10, k), KBucket(10, 20, k), KBucket(20, 30, k)]
+                table.buckets[0].add_node(contact)
+                self.assertEqual(table.find_neighbors(target), [contact])
+                self.assertEqual(table.find_neighbors(target, exclude=contact), [])
+
+    def test_reachability_retries_with_topology_based_timeout(self):
+        source, destination = Mock(), Mock()
+        source.IP.return_value = "10.0.0.1"
+        destination.IP.return_value = "10.0.0.2"
+        source.pexec.side_effect = [("", "", 1), ("", "", 0)]
+        topology = Mock()
+        topology.rpc_delay.return_value = 2777.3
+        verify_reachability([source, destination], topology)
+        self.assertEqual(source.pexec.call_count, 2)
+        source.pexec.assert_called_with("ping", "-c", "1", "-W", "5", "10.0.0.2")
 
 
 class WorkloadTests(unittest.TestCase):

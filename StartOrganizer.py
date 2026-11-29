@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ExperimentAnalysis import analyze
 from NetworkTopology import CreateNetwork
+from TopologyAnalyzer import TopologyAnalyzer
 
 
 RPC_PORT = 8000
@@ -37,13 +38,23 @@ def make_workload(peer_count, held_count, desired_count, key_range, rng):
     return workload
 
 
-def verify_reachability(hosts):
+def verify_reachability(hosts, topology):
     failures = []
     for index, source in enumerate(hosts):
         for destination in hosts[index + 1:]:
-            output = source.cmd(f"ping -c 1 -W 2 {destination.IP()}")
-            if "1 received" not in output and "1 packets received" not in output:
-                failures.append(f"{source.name} -> {destination.name}")
+            destination_ip = destination.IP()
+            rtt_ms = topology.rpc_delay(source.IP(), destination_ip)
+            if rtt_ms is None:
+                failures.append(f"{source.name} -> {destination.name} (no topology path)")
+                continue
+            # Allow for the simulated RTT and scheduling or neighbor discovery.
+            timeout = math.ceil(rtt_ms / 1000 + 2)
+            for _ in range(2):
+                _, _, status = source.pexec("ping", "-c", "1", "-W", str(timeout), destination_ip)
+                if status == 0:
+                    break
+            else:
+                failures.append(f"{source.name} -> {destination.name} ({timeout}s per probe)")
     if failures:
         raise RuntimeError("Host reachability failed: " + ", ".join(failures[:20]))
     print(f"Verified reachability for {math.comb(len(hosts), 2)} host pairs")
@@ -97,14 +108,15 @@ def run_experiment(args, workload, rng):
     net = None
     try:
         router_count = 2 * args.host_count
+        topology_file = directory / "topology.json"
         net, hosts = CreateNetwork(
             router_count=router_count,
             host_count=args.host_count,
             extra_links=min(5, math.comb(router_count, 2) - router_count),
             seed=args.seed,
-            topology_file=directory / "topology.json",
+            topology_file=topology_file,
         )
-        verify_reachability(hosts)
+        verify_reachability(hosts, TopologyAnalyzer(topology_file))
         python = sys.executable
 
         bootstrap_hosts = hosts[:args.bootstrap_count]

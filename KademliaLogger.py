@@ -1,10 +1,12 @@
 import asyncio
 import contextvars
 import hashlib
+import heapq
 import json
 import signal
 import time
 import uuid
+from itertools import islice
 from pathlib import Path
 
 import umsgpack
@@ -12,6 +14,7 @@ from kademlia.crawling import NodeSpiderCrawl, RPCFindResponse, ValueSpiderCrawl
 from kademlia.network import Server
 from kademlia.node import Node
 from kademlia.protocol import KademliaProtocol
+from kademlia.routing import RoutingTable, TableTraverser
 from kademlia.storage import ForgetfulStorage
 from kademlia.utils import digest
 
@@ -84,9 +87,37 @@ class LoggingTransport:
             self.protocol.log_rpc("RPC_REPLY_SEND", message_id, address)
 
 
+class BucketTraverser(TableTraverser):
+    def __next__(self):
+        while not self.current_nodes:
+            if self.left_buckets and (self.left or not self.right_buckets):
+                self.current_nodes = self.left_buckets.pop().get_nodes()
+                self.left = False
+            elif self.right_buckets:
+                self.current_nodes = self.right_buckets.pop(0).get_nodes()
+                self.left = True
+            else:
+                raise StopIteration
+        return self.current_nodes.pop()
+
+
+class ExperimentRoutingTable(RoutingTable):
+    def find_neighbors(self, node, k=None, exclude=None):
+        # Kademlia 2.2.3 stops scanning if the right side is exhausted while
+        # left buckets remain. Keep its candidate order and limit, but scan
+        # those remaining buckets when there are too few candidates.
+        k = k or self.ksize
+        eligible = (
+            neighbor for neighbor in BucketTraverser(self, node)
+            if neighbor.id != node.id and (exclude is None or not neighbor.same_home_as(exclude))
+        )
+        return heapq.nsmallest(k, islice(eligible, k), key=node.distance_to)
+
+
 class LoggingProtocol(KademliaProtocol):
     def __init__(self, node, storage, ksize, logger):
         super().__init__(node, storage, ksize)
+        self.router = ExperimentRoutingTable(self, ksize, node)
         self.event_logger = logger
 
     def connection_made(self, transport):
