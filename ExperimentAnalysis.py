@@ -4,7 +4,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import mean
 
+from LookupMetrics import LOOKUP_TIMING_FIELDS, describe
 from TopologyAnalyzer import TopologyAnalyzer
+
+
+LEGACY_RPC_TIMEOUT_MS = 5000  # rpcudp 5.0.1 default used before timeouts were logged
 
 
 def read_events(directory):
@@ -38,18 +42,20 @@ def endpoint_record(endpoint):
 
 def rpc_records(events, topology, lookup_start=None):
     replies = {}
-    timeouts = set()
+    timeouts = {}
     for event in events:
         if event["event"] == "RPC_REPLY_RECEIVE" and event["accepted"]:
             replies[event["node"], event["rpc_id"]] = event
         elif event["event"] == "RPC_TIMEOUT":
-            timeouts.add((event["node"], event["rpc_id"]))
+            timeouts[event["node"], event["rpc_id"]] = event
 
     for event in events:
         if event["event"] != "RPC_SEND":
             continue
         key = event["node"], event["rpc_id"]
         reply = replies.get(key)
+        timeout = timeouts.get(key)
+        completion = reply or timeout
         source, destination = event["ip"], event["peer_ip"]
         route = topology.route(source, destination)
         outcome = "incomplete"
@@ -57,7 +63,7 @@ def rpc_records(events, topology, lookup_start=None):
             outcome = "reply"
             if event["method"] == "FIND_VALUE":
                 outcome = "value" if "value_hash" in reply else "neighbors"
-        elif key in timeouts:
+        elif timeout:
             outcome = "timeout"
         yield {
             "rpc_id": event["rpc_id"],
@@ -70,6 +76,10 @@ def rpc_records(events, topology, lookup_start=None):
             "source_port": event["port"],
             "destination": endpoint_record(peer_endpoint(event)),
             "lookup_id": event.get("lookup_id"),
+            "lookup_round": event.get("lookup_round"),
+            "sent_at_ns": event["time_ns"],
+            "completed_at_ns": completion["time_ns"] if completion else None,
+            "timeout_ms": event.get("timeout_ms"),
             "key_hash": event.get("key_hash"),
             "outcome": outcome,
             "value_hash": reply.get("value_hash") if reply else None,
@@ -79,14 +89,47 @@ def rpc_records(events, topology, lookup_start=None):
         }
 
 
+def estimate_lookup_latency(rpcs):
+    if not rpcs or any(rpc["completed_at_ns"] is None for rpc in rpcs):
+        return None, None
+
+    recorded_rounds = all(rpc["lookup_round"] is not None for rpc in rpcs)
+    round_costs = defaultdict(list)
+    last_completion = -1
+    inferred_round = 0
+    for rpc in rpcs:
+        if recorded_rounds:
+            round_number = rpc["lookup_round"]
+        else:
+            # Older logs omit round numbers. The crawler sends a whole
+            # parallel batch before waiting for it, then starts the next one
+            # after every call in the previous batch has finished.
+            if rpc["sent_at_ns"] >= last_completion:
+                inferred_round += 1
+            last_completion = max(last_completion, rpc["completed_at_ns"])
+            round_number = inferred_round
+        cost = rpc["rtt_ms"]
+        if rpc["outcome"] == "timeout":
+            cost = rpc["timeout_ms"] if rpc["timeout_ms"] is not None else LEGACY_RPC_TIMEOUT_MS
+        round_costs[round_number].append(cost)
+
+    if any(cost is None for costs in round_costs.values() for cost in costs):
+        return None, len(round_costs)
+    return round(sum(max(costs) for costs in round_costs.values()), 6), len(round_costs)
+
+
 def lookup_records(events, topology, rpcs):
     completions = {
         event["lookup_id"]: event for event in events if event["event"] == "LOOKUP_END"
     }
-    value_rpcs = defaultdict(list)
+    discoveries = {
+        event["lookup_id"]: event["time_ns"]
+        for event in events if event["event"] == "LOOKUP_VALUE_FOUND"
+    }
+    lookup_rpcs = defaultdict(list)
     for rpc in rpcs:
-        if rpc["outcome"] == "value" and rpc["lookup_id"]:
-            value_rpcs[rpc["lookup_id"]].append(rpc)
+        if rpc["method"] == "FIND_VALUE" and rpc["lookup_id"]:
+            lookup_rpcs[rpc["lookup_id"]].append(rpc)
 
     active = {}
     storage = defaultdict(dict)
@@ -110,10 +153,22 @@ def lookup_records(events, topology, rpcs):
                 "status": completion.get("status", "incomplete"),
             }
             if record["status"] == "remote":
+                calls = lookup_rpcs[lookup_id]
                 record.update(compare_providers(
                     event, completion, storage[event["key_hash"]],
-                    active, topology, value_rpcs[lookup_id],
+                    active, topology, calls,
                 ))
+                record["lookup_latency_ms"], record["lookup_rounds"] = estimate_lookup_latency(calls)
+                found_at = discoveries.get(lookup_id)
+                if found_at is not None:
+                    record["lookup_elapsed_source"] = "value_found_event"
+                elif record["lookup_rounds"] is not None:
+                    found_at = max(call["completed_at_ns"] for call in calls)
+                    record["lookup_elapsed_source"] = "rpc_trace"
+                record["lookup_elapsed_ms"] = (
+                    round((found_at - event["time_ns"]) / 1_000_000, 6)
+                    if found_at is not None else None
+                )
             yield record
 
 
@@ -135,7 +190,7 @@ def compare_providers(start, end, holders, active, topology, rpcs):
             })
 
     selected_rpc = next(
-        (rpc for rpc in rpcs if rpc["destination"] == selected_record
+        (rpc for rpc in rpcs if rpc["outcome"] == "value" and rpc["destination"] == selected_record
          and rpc["value_hash"] == value_hash),
         None,
     )
@@ -180,6 +235,10 @@ def analyze(directory):
         "rpcs_by_method": dict(Counter(row["method"] for row in rpcs)),
         "rpc_outcomes": dict(Counter(row["outcome"] for row in rpcs)),
         "lookups_by_status": dict(lookup_statuses),
+        "lookup_latency": {
+            field: describe([row[field] for row in lookups if row.get(field) is not None])
+            for field in LOOKUP_TIMING_FIELDS
+        },
         "comparable_remote_lookups": len(gaps),
         "uncomparable_remote_lookups": lookup_statuses["remote"] - len(gaps),
         "optimal_remote_lookups": optimal,

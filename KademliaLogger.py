@@ -20,6 +20,7 @@ from kademlia.utils import digest
 
 
 current_lookup = contextvars.ContextVar("current_lookup", default=None)
+current_lookup_round = contextvars.ContextVar("current_lookup_round", default=None)
 
 
 def value_hash(value):
@@ -82,6 +83,8 @@ class LoggingTransport:
             fields = self.protocol.rpc_fields(method, args)
             if method == "find_value":
                 fields["lookup_id"] = current_lookup.get()
+                fields["lookup_round"] = current_lookup_round.get()
+                fields["timeout_ms"] = self.protocol._wait_timeout * 1000
             self.protocol.log_rpc("RPC_SEND", message_id, address, **fields)
         elif prefix == b"\x01":
             self.protocol.log_rpc("RPC_REPLY_SEND", message_id, address)
@@ -161,6 +164,15 @@ class LoggingProtocol(KademliaProtocol):
 class LoggingValueCrawl(ValueSpiderCrawl):
     provider = None
     matching_responders = ()
+    lookup_round = 0
+
+    async def _find(self, rpcmethod):
+        self.lookup_round += 1
+        token = current_lookup_round.set(self.lookup_round)
+        try:
+            return await super()._find(rpcmethod)
+        finally:
+            current_lookup_round.reset(token)
 
     async def _handle_found_values(self, values):
         value = await super()._handle_found_values(values)
@@ -180,6 +192,11 @@ class LoggingValueCrawl(ValueSpiderCrawl):
                 self.value_responses.append(
                     (self.nearest.get_node(peer_id), response.get_value())
                 )
+        lookup_id = current_lookup.get()
+        if self.value_responses and lookup_id is not None:
+            # The deciding round is complete. The upstream crawler may still
+            # wait for a cache STORE before returning the value to its caller.
+            self.protocol.event_logger.log("LOOKUP_VALUE_FOUND", lookup_id=lookup_id)
         return await super()._nodes_found(responses)
 
 

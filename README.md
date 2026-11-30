@@ -37,8 +37,8 @@ from that directory with `.venv/bin/python ExperimentAnalysis.py ExperimentLogs/
 | `topology.json` | Mininet host IPs, routers, switches, and configured link delays |
 | `events/node_*.jsonl` | Raw RPC sends, receives, replies, and timeouts, along with storage and lookup events |
 | `rpc-analysis.jsonl` | One record per outgoing RPC, with its outcome, path, one-way delay, and RTT |
-| `lookup-analysis.jsonl` | One record per lookup attempt, with its selected responder, matching replies, eligible providers, and latency gap for remote successes |
-| `summary.json` | Counts by status and method, the share of comparable remote lookups that chose an optimal provider, and their mean latency gap in milliseconds |
+| `lookup-analysis.jsonl` | One record per lookup attempt, with search latency, selected responder, eligible providers, and provider RTT gap for remote successes |
+| `summary.json` | Lookup latency distributions, counts by status and method, optimal-provider rate, and mean provider RTT gap |
 
 RPC latency sums the configured Mininet link delays along the path in each
 direction. RTT excludes processing time, queueing, and retransmissions. For a
@@ -64,11 +64,29 @@ Run the focused checks with `.venv/bin/python -B -m unittest discover -s tests`.
 .venv/bin/python LookupMetrics.py ExperimentLogs/<id>/lookup-analysis.jsonl
 ```
 
-The report shows lookup counts, optimal-provider rate, and latency
-distributions for selected provider RTT, best provider RTT, and extra RTT.
-It includes min, mean, median (p50), p25, p75, p90, p95, p99, and max in
-milliseconds. Each distribution counts remote attempts with that measurement
-available. Add `--json` to save or process the metrics programmatically.
+The report shows min, mean, median (p50), p25, p75, p90, p95, p99, and max
+in milliseconds for successful remote lookup attempts:
+
+- **Lookup latency (modeled)** (`lookup_latency_ms`) adds the time spent
+  across sequential `FIND_VALUE` rounds. Kademlia waits for the whole parallel
+  batch, so each round contributes its slowest modeled RTT or RPC timeout.
+- **Lookup elapsed time (observed)** (`lookup_elapsed_ms`) measures from
+  lookup start until the deciding round finishes. Both lookup measures end
+  before the optional cache `STORE`. Each attempt is measured separately.
+- **Selected provider RTT**, **Best provider RTT**, and **Extra RTT** compare
+  the paths to the value holders.
+
+Each distribution shows its sample count. Add `--json` for machine-readable
+output. If you already ran an experiment, regenerate its reports from the
+raw events before running the metrics command:
+
+```bash
+.venv/bin/python ExperimentAnalysis.py ExperimentLogs/YOUR_RUN_ID
+.venv/bin/python LookupMetrics.py ExperimentLogs/YOUR_RUN_ID/lookup-analysis.jsonl
+```
+
+For older runs, the analyzer reconstructs the rounds from the RPC trace
+and uses the final RPC completion to estimate the observed discovery time.
 
 ## Run a batch of experiments
 

@@ -6,7 +6,12 @@ from pathlib import Path
 from statistics import fmean, median
 
 
+LOOKUP_TIMING_FIELDS = {
+    "lookup_latency_ms": "Lookup latency (modeled)",
+    "lookup_elapsed_ms": "Lookup elapsed time (observed)",
+}
 FIELDS = {
+    **LOOKUP_TIMING_FIELDS,
     "selected_rtt_ms": "Selected provider RTT",
     "best_rtt_ms": "Best provider RTT",
     "latency_gap_ms": "Extra RTT",

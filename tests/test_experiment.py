@@ -13,11 +13,12 @@ from kademlia.node import Node
 from kademlia.routing import KBucket
 from kademlia.utils import digest
 
-from ExperimentAnalysis import analyze, read_events
+from ExperimentAnalysis import analyze, estimate_lookup_latency, read_events
 from KademliaLogger import (
     EventLogger, ExperimentRoutingTable, LoggingServer, LoggingValueCrawl, value_hash,
 )
 from NetworkTopology import _configure_network, enable_packet_loss
+from LookupMetrics import summarize
 from RunExperiments import load_cases
 from StartOrganizer import fail_peers, make_workload, verify_reachability
 from TopologyAnalyzer import TopologyAnalyzer
@@ -106,6 +107,24 @@ class WorkloadTests(unittest.TestCase):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_lookup_latency_sums_round_maxima_and_timeout(self):
+        def rpc(start, end, rtt, round_number, outcome="neighbors", timeout_ms=None):
+            return {
+                "sent_at_ns": start, "completed_at_ns": end, "rtt_ms": rtt,
+                "lookup_round": round_number, "outcome": outcome, "timeout_ms": timeout_ms,
+            }
+
+        calls = [
+            rpc(10, 50, 40, 1),
+            rpc(11, 30, 20, 1),
+            rpc(55, 65, 10, 2, outcome="value"),
+            rpc(56, 5056, 30, 2, outcome="timeout", timeout_ms=5000),
+        ]
+        self.assertEqual(estimate_lookup_latency(calls), (5040, 2))
+        legacy_calls = [dict(call, lookup_round=None, timeout_ms=None) for call in calls]
+        self.assertEqual(estimate_lookup_latency(legacy_calls), (5040, 2))
+        self.assertEqual(estimate_lookup_latency(calls + [rpc(5057, None, 5, 3)]), (None, None))
+
     def test_export_uses_the_same_link_delays_as_mininet(self):
         def node(name, **_):
             result = Mock()
@@ -179,6 +198,7 @@ class AnalysisTests(unittest.TestCase):
             )
             report = analyze(run)
             lookup = json.loads((run / "lookup-analysis.jsonl").read_text())
+            metrics = summarize(run / "lookup-analysis.jsonl")
             rpc, timeout = [
                 json.loads(line) for line in (run / "rpc-analysis.jsonl").read_text().splitlines()
             ]
@@ -192,6 +212,11 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(lookup["optimal_providers"][0]["ip"], near)
         self.assertEqual(report["optimal_provider_rate"], 0)
         self.assertEqual(report["average_latency_gap_ms"], 10)
+        self.assertEqual(lookup["lookup_latency_ms"], 16)
+        self.assertEqual(lookup["lookup_rounds"], 1)
+        self.assertEqual(lookup["lookup_elapsed_source"], "rpc_trace")
+        self.assertEqual(report["lookup_latency"]["lookup_latency_ms"]["median"], 16)
+        self.assertEqual(metrics["latency_ms"]["lookup_latency_ms"]["p95"], 16)
 
 
 class KademliaLoggingTests(unittest.IsolatedAsyncioTestCase):
@@ -243,11 +268,18 @@ class KademliaLoggingTests(unittest.IsolatedAsyncioTestCase):
                 {"RPC_SEND", "RPC_RECEIVE", "RPC_REPLY_SEND", "RPC_REPLY_RECEIVE"},
             )
         find = next(event for event in sends if event["method"] == "FIND_VALUE")
+        self.assertEqual(find["lookup_round"], 1)
+        self.assertEqual(find["timeout_ms"], 5000)
+        discovery = next(
+            event for event in events
+            if event["event"] == "LOOKUP_VALUE_FOUND" and event["lookup_id"] == find["lookup_id"]
+        )
         completion = next(
             event for event in events
             if event["event"] == "LOOKUP_END" and event.get("lookup_id") == find["lookup_id"]
         )
         self.assertEqual(completion["provider_port"], address[1])
+        self.assertLess(discovery["time_ns"], completion["time_ns"])
         self.assertEqual(completion["value_hash"], value_hash("2"))
         self.assertTrue(any(event.get("status") == "local" for event in events))
 
