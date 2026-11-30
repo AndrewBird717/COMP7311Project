@@ -32,7 +32,9 @@ async def run_peer(node, args):
                 unresolved.append(key)
         pending = unresolved
 
-    node.event_logger.log("NODE_LOOKUPS_DONE", unresolved_keys=pending)
+    node.event_logger.log(
+        "NODE_LOOKUPS_DONE", requested_keys=len(args.desired_keys), unresolved_keys=pending,
+    )
     if args.done_file:
         args.done_file.touch()
     await asyncio.Future()

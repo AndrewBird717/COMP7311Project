@@ -84,3 +84,44 @@ sudo .venv/bin/python RunExperiments.py experiment-cases.csv
 Cases run sequentially, and each organizer prints its own output directory.
 The runner continues after a failed case and exits with status 1 if any case
 failed. Press Ctrl+C to stop the batch.
+
+## Test peer failures and packet loss
+
+Start with identical workload parameters and seed for your baseline and fault
+cases. Both settings default to zero and can be combined.
+
+```bash
+sudo .venv/bin/python StartOrganizer.py 10 1 1 3 8 20 200 baseline --seed 42
+sudo .venv/bin/python StartOrganizer.py 10 1 1 3 8 20 200 fail-two --seed 42 --fail-peers 2
+sudo .venv/bin/python StartOrganizer.py 10 1 1 3 8 20 200 loss-five --seed 42 --packet-loss-percent 5
+```
+
+`--fail-peers` kills the requested number of regular peers after all peers
+publish their keys and before lookups begin. The seed controls which peers
+fail. Bootstrap nodes stay online, and at least one regular peer must remain.
+Peers that fail keep a stop event in the log. Their in-memory copies are
+excluded from the provider baseline.
+
+`--packet-loss-percent` sets random outbound packet loss on the surviving
+hosts' Mininet interfaces for the lookup phase. Requests and replies can each
+be dropped at the sending host. The topology's link delays remain in effect,
+and Linux samples packet drops independently of the experiment seed.
+Reachability checks, bootstrap, and publishing run before loss is enabled.
+
+To batch these cases, add the optional `fail_peers` and
+`packet_loss_percent` columns to your CSV. Blank entries use zero.
+
+```csv
+host_count,bootstrap_count,alpha,bucket_size,held_keys,desired_keys,key_range,label,seed,phase_timeout,fail_peers,packet_loss_percent
+10,1,1,3,8,20,200,baseline,42,,0,0
+10,1,1,3,8,20,200,fail-two,42,,2,0
+10,1,1,3,8,20,200,loss-five,42,,0,5
+```
+
+Compare the `lookup_phase` section in each `summary.json` for the actual
+failed peers, key resolution rate after retries, and RPC outcomes for
+traffic sent during lookups. The resolution rate counts keys requested by
+peers that finished their workload. Check the finished requester count if
+the experiment was interrupted.
+If the lookup phase hits `--phase-timeout`, the organizer saves the partial
+report and returns a failure status to the batch runner.

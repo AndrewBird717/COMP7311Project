@@ -17,8 +17,9 @@ from ExperimentAnalysis import analyze, read_events
 from KademliaLogger import (
     EventLogger, ExperimentRoutingTable, LoggingServer, LoggingValueCrawl, value_hash,
 )
-from NetworkTopology import _configure_network
-from StartOrganizer import make_workload, verify_reachability
+from NetworkTopology import _configure_network, enable_packet_loss
+from RunExperiments import load_cases
+from StartOrganizer import fail_peers, make_workload, verify_reachability
 from TopologyAnalyzer import TopologyAnalyzer
 
 
@@ -44,6 +45,51 @@ class RoutingTests(unittest.TestCase):
         verify_reachability([source, destination], topology)
         self.assertEqual(source.pexec.call_count, 2)
         source.pexec.assert_called_with("ping", "-c", "1", "-W", "5", "10.0.0.2")
+
+
+class FaultTests(unittest.TestCase):
+    def test_loss_reconfigures_host_egress_in_place(self):
+        host = Mock()
+        interface = Mock()
+        interface.name = "h1-eth0"
+        host.defaultIntf.return_value = interface
+        host.pexec.return_value = ("", "", 0)
+        enable_packet_loss([host], 5)
+        host.pexec.assert_called_once_with(
+            "tc", "qdisc", "change", "dev", "h1-eth0", "root", "handle", "10:",
+            "netem", "delay", "1.5ms", "loss", "random", "5%",
+        )
+        host.pexec.return_value = (b"", b"Operation not permitted", 1)
+        with self.assertRaisesRegex(RuntimeError, "Operation not permitted"):
+            enable_packet_loss([host], 5)
+
+    def test_failed_peer_is_killed_and_logged_as_stopped(self):
+        host = Mock()
+        host.name = "h2"
+        host.IP.return_value = "10.0.0.2"
+        victim = Mock(poll=Mock(return_value=None), wait=Mock(return_value=-9))
+        survivor = Mock()
+        processes = {"h2": victim, "h3": survivor}
+        with patch("StartOrganizer.EventLogger") as logger:
+            fail_peers([host], processes, "example")
+        victim.kill.assert_called_once()
+        self.assertEqual(processes, {"h3": survivor})
+        logger.assert_called_once_with("example", "h2", "10.0.0.2", 8000)
+        logger.return_value.log.assert_called_once_with("NODE_STOP", reason="simulated_failure")
+
+    def test_batch_csv_accepts_fault_options_and_blanks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cases.csv"
+            path.write_text(
+                "host_count,bootstrap_count,alpha,bucket_size,held_keys,desired_keys,"
+                "key_range,label,fail_peers,packet_loss_percent\n"
+                "10,1,1,3,8,20,200,baseline,,\n"
+                "10,1,1,3,8,20,200,faults,2,5\n",
+                encoding="utf-8",
+            )
+            baseline, faults = load_cases(path)
+        self.assertEqual(baseline[1][-1], "baseline")
+        self.assertEqual(faults[1][-4:], ["--fail-peers", "2", "--packet-loss-percent", "5"])
 
 
 class WorkloadTests(unittest.TestCase):

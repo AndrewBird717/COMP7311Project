@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import random
+import signal
 import subprocess
 import sys
 import time
@@ -10,7 +11,8 @@ import uuid
 from pathlib import Path
 
 from ExperimentAnalysis import analyze
-from NetworkTopology import CreateNetwork
+from KademliaLogger import EventLogger
+from NetworkTopology import CreateNetwork, enable_packet_loss
 from TopologyAnalyzer import TopologyAnalyzer
 
 
@@ -94,6 +96,34 @@ def stop_nodes(processes):
             process.wait()
 
 
+def fail_peers(hosts, processes, experiment_id):
+    for host in hosts:
+        process = processes[host.name]
+        check_nodes({host.name: process})
+        process.kill()
+        if process.wait() != -signal.SIGKILL:
+            raise RuntimeError(f"{host.name} exited before its simulated failure")
+        del processes[host.name]
+        logger = EventLogger(experiment_id, host.name, host.IP(), RPC_PORT)
+        try:
+            logger.log("NODE_STOP", reason="simulated_failure")
+        finally:
+            logger.close()
+
+
+def log_lookup_phase(experiment_id, failed_hosts, packet_loss_percent, expected_requesters):
+    logger = EventLogger(experiment_id, "organizer", None)
+    try:
+        logger.log(
+            "LOOKUP_PHASE_START",
+            failed_peers=[host.name for host in failed_hosts],
+            packet_loss_percent=packet_loss_percent,
+            expected_requesters=expected_requesters,
+        )
+    finally:
+        logger.close()
+
+
 def run_experiment(args, workload, rng):
     experiment_id = uuid.uuid4().hex
     directory = Path("ExperimentLogs") / experiment_id
@@ -106,6 +136,7 @@ def run_experiment(args, workload, rng):
 
     processes = {}
     net = None
+    lookup_timeout = None
     try:
         router_count = 2 * args.host_count
         topology_file = directory / "topology.json"
@@ -134,8 +165,9 @@ def run_experiment(args, workload, rng):
 
         lookup_gate = control / "start-lookups"
         ready_files = []
-        done_files = []
-        for host, (held, desired) in zip(hosts[args.bootstrap_count:], workload, strict=True):
+        done_files = {}
+        peers = hosts[args.bootstrap_count:]
+        for host, (held, desired) in zip(peers, workload, strict=True):
             ready = control / f"ready-{host.name}"
             done = control / f"done-{host.name}"
             bootstrap = rng.choice(bootstrap_hosts)
@@ -148,12 +180,27 @@ def run_experiment(args, workload, rng):
             ]
             processes[host.name] = host.popen(command, stdout=None, stderr=None)
             ready_files.append(ready)
-            done_files.append(done)
+            done_files[host.name] = done
 
         wait_for_nodes(ready_files, processes, args.phase_timeout, "key publishing")
+        failure_rng = random.Random(f"{args.seed}:failures")
+        failed_hosts = failure_rng.sample(peers, args.fail_peers)
+        fail_peers(failed_hosts, processes, experiment_id)
+        if failed_hosts:
+            print("Simulated failures: " + ", ".join(host.name for host in failed_hosts), flush=True)
+        if args.packet_loss_percent:
+            enable_packet_loss([host for host in hosts if host.name in processes], args.packet_loss_percent)
+            print(f"Enabled {args.packet_loss_percent:g}% outbound packet loss", flush=True)
+        survivor_done_files = [path for name, path in done_files.items() if name in processes]
+        log_lookup_phase(experiment_id, failed_hosts, args.packet_loss_percent, len(survivor_done_files))
         lookup_gate.touch()
-        wait_for_nodes(done_files, processes, args.phase_timeout, "lookups")
-        print("All peers finished their lookup attempts.")
+        try:
+            wait_for_nodes(survivor_done_files, processes, args.phase_timeout, "lookups")
+        except TimeoutError as exc:
+            lookup_timeout = exc
+            print("Lookup phase timed out. Analyzing recorded events.", flush=True)
+        else:
+            print("All surviving peers finished their lookup attempts.")
     except KeyboardInterrupt:
         print("\nStopping experiment and analyzing recorded events.")
     finally:
@@ -166,6 +213,8 @@ def run_experiment(args, workload, rng):
     if list((directory / "events").glob("node_*.jsonl")):
         print(json.dumps(analyze(directory), indent=2))
         print(f"Analysis written to {directory}")
+    if lookup_timeout is not None:
+        raise lookup_timeout
 
 
 def parse_args():
@@ -180,6 +229,11 @@ def parse_args():
     parser.add_argument("label")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--phase-timeout", type=float, default=300, help="Seconds per phase")
+    parser.add_argument("--fail-peers", type=int, default=0, help="Regular peers to kill after publishing")
+    parser.add_argument(
+        "--packet-loss-percent", type=float, default=0.0,
+        help="Outbound packet loss percentage during lookups",
+    )
     args = parser.parse_args()
     if not 2 <= args.host_count <= 127:
         parser.error("host_count must be between 2 and 127")
@@ -193,6 +247,10 @@ def parse_args():
         parser.error("desired_keys must fit within the key range after excluding held keys")
     if not math.isfinite(args.phase_timeout) or args.phase_timeout <= 0:
         parser.error("phase-timeout must be finite and positive")
+    if not 0 <= args.fail_peers < args.host_count - args.bootstrap_count:
+        parser.error("fail-peers must be nonnegative and leave at least one regular peer")
+    if not 0 <= args.packet_loss_percent <= 100:
+        parser.error("packet-loss-percent must be between 0 and 100")
     rng = random.Random(args.seed)
     try:
         workload = make_workload(

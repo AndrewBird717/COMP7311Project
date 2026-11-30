@@ -9,6 +9,25 @@ from mininet.node import Node, OVSSwitch
 from mininet.link import TCLink
 
 
+HOST_LINK_DELAY_MS = 1.5
+
+
+def enable_packet_loss(hosts, percent):
+    for host in hosts:
+        interface = host.defaultIntf()
+        # The host link uses Mininet's root netem qdisc. Change it in place,
+        # keeping the delay recorded in the topology.
+        output, error, status = host.pexec(
+            "tc", "qdisc", "change", "dev", interface.name, "root", "handle", "10:",
+            "netem", "delay", f"{HOST_LINK_DELAY_MS}ms", "loss", "random", f"{percent:g}%",
+        )
+        if status != 0:
+            detail = (error or output).strip()
+            if isinstance(detail, bytes):
+                detail = detail.decode(errors="replace")
+            raise RuntimeError(f"Could not set packet loss on {host.name}/{interface.name}: {detail}")
+
+
 def CreateNetwork(router_count, host_count, extra_links=0, seed=None, topology_file=None):
     if not 2 <= router_count <= 254:
         raise ValueError("router_count must be between 2 and 254")
@@ -109,7 +128,7 @@ def _configure_network(net, router_count, host_count, extra_links, seed, topolog
         ip = str(subnet.network_address + counts[r] + 1)
 
         h = net.addHost(f"h{i+1}", ip=f"{ip}/16")
-        link = add_link(h, switches[r], 1.5)
+        link = add_link(h, switches[r], HOST_LINK_DELAY_MS)
 
         hosts.append(h)
         host_links.append((h, r, link, ip))

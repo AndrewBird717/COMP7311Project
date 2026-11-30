@@ -11,7 +11,12 @@ REQUIRED_COLUMNS = (
     "host_count", "bootstrap_count", "alpha", "bucket_size",
     "held_keys", "desired_keys", "key_range", "label",
 )
-OPTIONAL_COLUMNS = {"seed": "--seed", "phase_timeout": "--phase-timeout"}
+OPTIONAL_COLUMNS = {
+    "seed": "--seed",
+    "phase_timeout": "--phase-timeout",
+    "fail_peers": "--fail-peers",
+    "packet_loss_percent": "--packet-loss-percent",
+}
 
 
 def load_cases(path):

@@ -36,7 +36,7 @@ def endpoint_record(endpoint):
     return {"ip": endpoint[0], "port": endpoint[1]}
 
 
-def rpc_records(events, topology):
+def rpc_records(events, topology, lookup_start=None):
     replies = {}
     timeouts = set()
     for event in events:
@@ -62,6 +62,10 @@ def rpc_records(events, topology):
         yield {
             "rpc_id": event["rpc_id"],
             "method": event["method"],
+            "phase": (
+                None if lookup_start is None
+                else "lookup" if event["time_ns"] >= lookup_start else "setup"
+            ),
             "source_ip": source,
             "source_port": event["port"],
             "destination": endpoint_record(peer_endpoint(event)),
@@ -162,7 +166,8 @@ def compare_providers(start, end, holders, active, topology, rpcs):
 def analyze(directory):
     topology = TopologyAnalyzer(directory / "topology.json")
     events = read_events(directory)
-    rpcs = list(rpc_records(events, topology))
+    phase = next((event for event in events if event["event"] == "LOOKUP_PHASE_START"), None)
+    rpcs = list(rpc_records(events, topology, phase["time_ns"] if phase else None))
     lookups = list(lookup_records(events, topology, rpcs))
     gaps = [row["latency_gap_ms"] for row in lookups if row.get("latency_gap_ms") is not None]
     suboptimal_gaps = [gap for gap in gaps if gap > 0]
@@ -184,6 +189,22 @@ def analyze(directory):
             round(mean(suboptimal_gaps), 6) if suboptimal_gaps else None
         ),
     }
+    if phase:
+        finished = [event for event in events if event["event"] == "NODE_LOOKUPS_DONE"]
+        requested = sum(event["requested_keys"] for event in finished)
+        unresolved = sum(len(event["unresolved_keys"]) for event in finished)
+        summary["lookup_phase"] = {
+            "failed_peers": phase["failed_peers"],
+            "packet_loss_percent": phase["packet_loss_percent"],
+            "expected_requesters": phase["expected_requesters"],
+            "finished_requesters": len(finished),
+            "keys_requested_by_finished_peers": requested,
+            "keys_resolved_by_finished_peers": requested - unresolved,
+            "key_resolution_rate": (requested - unresolved) / requested if requested else None,
+            "rpc_outcomes": dict(Counter(
+                row["outcome"] for row in rpcs if row["phase"] == "lookup"
+            )),
+        }
     write_json_lines(directory / "rpc-analysis.jsonl", rpcs)
     write_json_lines(directory / "lookup-analysis.jsonl", lookups)
     (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
