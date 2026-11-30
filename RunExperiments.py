@@ -16,26 +16,32 @@ OPTIONAL_COLUMNS = {"seed": "--seed", "phase_timeout": "--phase-timeout"}
 
 def load_cases(path):
     with path.open(encoding="utf-8-sig", newline="") as source:
-        reader = csv.DictReader(source)
-        columns = set(reader.fieldnames or ())
+        reader = csv.reader(source)
+        header = next(([field.strip() for field in row] for row in reader
+                       if any(field.strip() for field in row)), [])
+        columns = set(header)
         missing = set(REQUIRED_COLUMNS) - columns
         unknown = columns - set(REQUIRED_COLUMNS) - OPTIONAL_COLUMNS.keys()
         if missing:
-            raise ValueError(f"Missing CSV columns: {', '.join(sorted(missing))}")
+            expected = ",".join((*REQUIRED_COLUMNS, *OPTIONAL_COLUMNS))
+            raise ValueError(
+                f"{path}: missing CSV columns: {', '.join(sorted(missing))}\n"
+                f"The first nonblank row must be the comma-separated header, for example:\n{expected}"
+            )
         if unknown:
             raise ValueError(f"Unknown CSV columns: {', '.join(sorted(unknown))}")
-        if len(columns) != len(reader.fieldnames):
+        if len(columns) != len(header):
             raise ValueError("CSV column headers must be unique")
 
         cases = []
         for row in reader:
-            if None in row:
+            if len(row) > len(header):
                 raise ValueError(f"CSV line {reader.line_num} has too many fields")
-            values = {key: (value or "").strip() for key, value in row.items()}
+            values = {key: value.strip() for key, value in zip(header, row)}
             if not any(values.values()):
                 continue
             for field in REQUIRED_COLUMNS:
-                if not values[field]:
+                if not values.get(field):
                     raise ValueError(f"CSV line {reader.line_num} is missing {field}")
             command = [sys.executable, str(ORGANIZER), *(values[key] for key in REQUIRED_COLUMNS)]
             for key, flag in OPTIONAL_COLUMNS.items():
