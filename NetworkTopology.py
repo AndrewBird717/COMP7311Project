@@ -1,20 +1,38 @@
 
-import random
 import heapq
 import ipaddress
+import json
+import random
 
 from mininet.net import Mininet
 from mininet.node import Node, OVSSwitch
 from mininet.link import TCLink
 
 
-def CreateNetwork(router_count, host_count, extra_links=0, seed=None):
+HOST_LINK_DELAY_MS = 1.5
+
+
+def enable_packet_loss(hosts, percent):
+    for host in hosts:
+        interface = host.defaultIntf()
+        # The host link uses Mininet's root netem qdisc. Change it in place,
+        # keeping the delay recorded in the topology.
+        output, error, status = host.pexec(
+            "tc", "qdisc", "change", "dev", interface.name, "root", "handle", "10:",
+            "netem", "delay", f"{HOST_LINK_DELAY_MS}ms", "loss", "random", f"{percent:g}%",
+        )
+        if status != 0:
+            detail = (error or output).strip()
+            if isinstance(detail, bytes):
+                detail = detail.decode(errors="replace")
+            raise RuntimeError(f"Could not set packet loss on {host.name}/{interface.name}: {detail}")
+
+
+def CreateNetwork(router_count, host_count, extra_links=0, seed=None, topology_file=None):
     if not 2 <= router_count <= 254:
         raise ValueError("router_count must be between 2 and 254")
     if host_count < 1:
         raise ValueError("host_count must be positive")
-
-    rng = random.Random(seed)
 
     net = Mininet(
         topo=None,
@@ -23,6 +41,22 @@ def CreateNetwork(router_count, host_count, extra_links=0, seed=None):
         switch=OVSSwitch,
         link=TCLink
     )
+    try:
+        return _configure_network(net, router_count, host_count, extra_links, seed, topology_file)
+    except BaseException:
+        net.stop()
+        raise
+
+
+def _configure_network(net, router_count, host_count, extra_links, seed, topology_file):
+    OVSSwitch.setup()
+    rng = random.Random(seed)
+    links = []
+
+    def add_link(source, target, delay_ms):
+        link = net.addLink(source, target, delay=f"{delay_ms}ms")
+        links.append({"source": source.name, "target": target.name, "delay_ms": delay_ms})
+        return link
 
     # Create routers and their LAN switches
     routers = []
@@ -33,7 +67,7 @@ def CreateNetwork(router_count, host_count, extra_links=0, seed=None):
         r = net.addHost(f"r{i+1}", cls=Node, ip="0.0.0.0")
         s = net.addSwitch(f"s{i+1}", failMode="standalone")
 
-        link = net.addLink(r, s, delay="0.5ms")
+        link = add_link(r, s, 0.5)
 
         routers.append(r)
         switches.append(s)
@@ -70,13 +104,8 @@ def CreateNetwork(router_count, host_count, extra_links=0, seed=None):
     for a, b in sorted(edges):
         subnet = next(subnets)
         ip_a, ip_b = [str(ip) for ip in subnet.hosts()]
-        delay = rng.uniform(10, 80)
-
-        link = net.addLink(
-            routers[a],
-            routers[b],
-            delay=f"{delay:.2f}ms"
-        )
+        delay = round(rng.uniform(10, 80), 2)
+        link = add_link(routers[a], routers[b], delay)
 
         router_links.append((a, b, link, ip_a, ip_b))
 
@@ -99,13 +128,12 @@ def CreateNetwork(router_count, host_count, extra_links=0, seed=None):
         ip = str(subnet.network_address + counts[r] + 1)
 
         h = net.addHost(f"h{i+1}", ip=f"{ip}/16")
-        link = net.addLink(h, switches[r], delay="1.5ms")
+        link = add_link(h, switches[r], HOST_LINK_DELAY_MS)
 
         hosts.append(h)
         host_links.append((h, r, link, ip))
 
     # Start Mininet
-    OVSSwitch.setup()
     net.build()
     net.start()
 
@@ -166,6 +194,16 @@ def CreateNetwork(router_count, host_count, extra_links=0, seed=None):
                 f"ip route replace 10.{dest+1}.0.0/16 "
                 f"via {next_ip} dev {intf}"
             )
+
+    if topology_file is not None:
+        topology = {
+            "seed": seed,
+            "hosts": {host.name: {"ip": ip} for host, _, _, ip in host_links},
+            "routers": [router.name for router in routers],
+            "switches": [switch.name for switch in switches],
+            "links": links,
+        }
+        topology_file.write_text(json.dumps(topology, indent=2) + "\n", encoding="utf-8")
 
     print(f"Created {router_count} routers, {host_count} hosts")
     print(f"Inter-router links: {len(edges)}")
